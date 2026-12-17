@@ -58,3 +58,7 @@ The app needs to be opened from an `https://` link to be installable (for exampl
 - **iPhone (Safari):** open the link → Share → Add to Home Screen
 
 Data is stored separately on each device. Use Settings → export / import a backup to move it.
+
+## Claude version
+
+`claude/careeros-claude.html` is the version published as a private Claude Artifact. It saves data to your Claude account instead of the browser, so it only works when opened as an Artifact on claude.ai (capabilities: `db`, `user`, `downloads`). For normal use, a website or a phone install, use `index.html`.
