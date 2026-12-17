@@ -1002,6 +1002,27 @@ async function loadState() {
 
 let saveTimer = null;
 let pendingSave = null;
+
+// Only one tab may save at a time, so an old tab can't overwrite newer data.
+const TAB_ID = Math.random().toString(36).slice(2) + Date.now();
+const OWNER_KEY = "careeros_active_tab";
+function claimTab() { try { localStorage.setItem(OWNER_KEY, TAB_ID); } catch (e) {} }
+function ownsTab() {
+  try { const o = localStorage.getItem(OWNER_KEY); return !o || o === TAB_ID; } catch (e) { return true; }
+}
+function checkTab() {
+  if (ownsTab() || document.getElementById("tab-lock")) return;
+  clearTimeout(saveTimer); pendingSave = null;
+  const el = document.createElement("div");
+  el.id = "tab-lock";
+  el.setAttribute("role", "alertdialog");
+  el.style.cssText = "position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.85);color:#fff;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;text-align:center;padding:24px";
+  el.innerHTML = '<div style="font-size:20px;font-weight:700">CareerOS is open in another tab</div><div style="font-size:14px;max-width:340px">To keep your data safe, you can use it in one tab at a time.</div><button class="btn btn-primary" onclick="location.reload()">Use it here</button>';
+  document.body.appendChild(el);
+  document.activeElement && document.activeElement.blur();
+}
+window.addEventListener("storage", e => { if (e.key === OWNER_KEY) checkTab(); });
+window.addEventListener("pageshow", e => { if (e.persisted) checkTab(); });
 function showSaveResult(ok) {
   ui.noteSaveStatus = ok ? "Saved locally" : "Not saved!";
   const b = document.getElementById("note-save-badge");
@@ -1020,6 +1041,7 @@ function showSaveResult(ok) {
 function persistState(immediate = false) {
   const run = async () => {
     pendingSave = null;
+    if (!ownsTab()) return checkTab();
     state.savedAt = Date.now();
     let ok = false;
     try { localStorage.setItem("careeros_fallback_state", JSON.stringify(state)); ok = true; } catch (e) {}
@@ -1414,7 +1436,7 @@ function renderDashboard() {
         <div class="mt-4">
           <div class="text-xs text-muted font-bold mb-2">PRIORITY TASKS</div>
           ${todayTasks.length === 0 ? `<div class="text-xs text-muted">No pending tasks. Use "+ Add Task" to create one.</div>` :
-            todayTasks.slice(0,5).map(t => `
+            todayTasks.map(t => `
               <div class="topic-row">
                 <label class="flex gap-2" style="align-items:center;cursor:pointer">
                   <input type="checkbox" style="width:auto" onchange="toggleTask('${t.id}')" />
@@ -1422,6 +1444,7 @@ function renderDashboard() {
                 </label>
                 <span class="flex gap-1" style="align-items:center"><span class="badge">${esc(t.priority)}</span><button class="btn btn-sm" onclick="openEdit('tasks','${t.id}')">Edit</button><button class="btn btn-sm btn-danger" aria-label="Delete task" onclick="deleteTask('${t.id}')">✕</button></span>
               </div>`).join("")}
+          ${renderDoneTasks()}
         </div>
       </div>
 
@@ -1814,11 +1837,12 @@ function renderLearning() {
         <div class="mt-4">
           <div class="font-bold text-sm mb-2">Recent Session History (${state.learningSessions.length})</div>
           ${state.learningSessions.length === 0 ? `<div class="empty-state text-xs">No learning sessions logged yet.</div>` :
-            state.learningSessions.slice(0,8).map(s => `
+            (ui.showAllSessions ? state.learningSessions : state.learningSessions.slice(0,8)).map(s => `
               <div class="topic-row text-sm">
-                <span><strong>${esc(s.category)}</strong> <span class="text-xs text-muted">(${s.date})</span></span>
-                <span class="badge mono">${s.durationMinutes}m</span>
+                <span><strong>${esc(s.category)}</strong> <span class="text-xs text-muted">(${esc(s.date)})</span></span>
+                <span class="flex gap-1" style="align-items:center"><span class="badge mono">${esc(s.durationMinutes)}m</span><button class="btn btn-sm" onclick="openEdit('learningSessions','${s.id}')">Edit</button><button class="btn btn-sm btn-danger" aria-label="Delete session" onclick="deleteLearningSession('${s.id}')">✕</button></span>
               </div>`).join("")}
+          ${state.learningSessions.length > 8 ? `<button class="btn btn-sm mt-2" onclick="ui.showAllSessions=!ui.showAllSessions;render()">${ui.showAllSessions ? "Show less" : "Show all sessions"}</button>` : ""}
         </div>
       </div>
     </div>
@@ -3059,6 +3083,21 @@ function toggleDay30(day) {
   persistState(); render();
 }
 
+function renderDoneTasks() {
+  const done = state.tasks.filter(t => t.completed)
+    .sort((a, b) => String(b.completedAt || "").localeCompare(String(a.completedAt || "")));
+  if (!done.length) return "";
+  return `
+    <button class="btn btn-sm mt-3" onclick="ui.showDoneTasks=!ui.showDoneTasks;render()">${ui.showDoneTasks ? "Hide" : "Show"} completed tasks (${done.length})</button>
+    ${ui.showDoneTasks ? done.map(t => `
+      <div class="topic-row">
+        <label class="flex gap-2" style="align-items:center;cursor:pointer">
+          <input type="checkbox" style="width:auto" checked onchange="toggleTask('${t.id}')" />
+          <span class="text-muted" style="text-decoration:line-through">${esc(t.title)}</span>
+        </label>
+        <button class="btn btn-sm btn-danger" aria-label="Delete task" onclick="deleteTask('${t.id}')">✕</button>
+      </div>`).join("") : ""}`;
+}
 function toggleTask(id) {
   const t = state.tasks.find(x => x.id === id);
   if (t) { t.completed = !t.completed; t.completedAt = t.completed ? new Date().toISOString() : null; persistState(); render(); }
@@ -3359,20 +3398,28 @@ function addVocab(e) {
 }
 function deleteVocab(id) { if (!confirm("Delete this word?")) return; state.vocabulary = state.vocabulary.filter(v => v.id !== id); persistState(); render(); }
 
-function toggleTimer() {
-  if (ui.timerRunning) { clearInterval(ui.timerInterval); ui.timerRunning = false; paintTimer(); return; }
-  if (ui.timerSeconds <= 0) ui.timerSeconds = (ui.timerMode === "work" ? state.settings.workMins : state.settings.breakMins) * 60;
-  ui.timerRunning = true;
-  ui.timerInterval = setInterval(() => {
-    ui.timerSeconds--;
-    if (ui.timerSeconds <= 0) {
-      clearInterval(ui.timerInterval); ui.timerRunning = false;
-      toast(ui.timerMode === "work" ? "Focus session complete! Log it below." : "Break complete!");
-    }
-    paintTimer();
-  }, 1000);
+function tickTimer() {
+  if (!ui.timerRunning) return;
+  ui.timerSeconds = Math.max(0, Math.ceil((ui.timerEndAt - Date.now()) / 1000));
+  if (ui.timerSeconds <= 0) {
+    clearInterval(ui.timerInterval); ui.timerRunning = false;
+    toast(ui.timerMode === "work" ? "Focus session complete! Log it below." : "Break complete!");
+  }
   paintTimer();
 }
+function toggleTimer() {
+  if (ui.timerRunning) {
+    tickTimer();
+    clearInterval(ui.timerInterval); ui.timerRunning = false; paintTimer(); return;
+  }
+  if (ui.timerSeconds <= 0) ui.timerSeconds = (ui.timerMode === "work" ? state.settings.workMins : state.settings.breakMins) * 60;
+  ui.timerRunning = true;
+  ui.timerEndAt = Date.now() + ui.timerSeconds * 1000;
+  clearInterval(ui.timerInterval);
+  ui.timerInterval = setInterval(tickTimer, 500);
+  paintTimer();
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) tickTimer(); });
 function paintTimer() {
   const d = document.getElementById("timer-display"), b = document.getElementById("timer-btn");
   const t = Math.max(0, ui.timerSeconds);
@@ -3393,6 +3440,12 @@ function addLearningSession(e) {
     category: document.getElementById("ls-cat").value.trim()
   });
   persistState(); render(); toast("Learning session saved.");
+}
+
+function deleteLearningSession(id) {
+  if (!confirm("Delete this learning session?")) return;
+  state.learningSessions = state.learningSessions.filter(x => x.id !== id);
+  persistState(); render();
 }
 
 function moveProject(id, status) {
@@ -3815,6 +3868,7 @@ const RESOURCE_CATS = ["Video editing and storytelling", "Motion graphics and de
 // [field, label, input type or list of choices, required]
 function editFields(kind) {
   return {
+    learningSessions: ["Learning session", [["category","Topic / Category","text",1],["durationMinutes","Minutes","number",1],["date","Date","date",1]]],
     schedules: ["Schedule", [["title","Title","text",1],["date","Date","date",1],["startTime","Start time","time",1],["endTime","End time","time",1],["category","Category",SCHEDULE_CATEGORIES],["priority","Priority",PRIORITIES],["reminder","Reminder",REMINDERS],["actualMinutes","Actual time spent (minutes)","number"],["notes","Notes","text"]]],
     tasks: ["Task", [["title","Task","text",1],["category","Category",SCHEDULE_CATEGORIES],["priority","Priority",PRIORITIES],["dueDate","Due date","date"]]],
     projects: ["Project", [["name","Project name","text",1],["type","Type",PROJECT_TYPES],["status","Status",PROJECT_STAGES],["priority","Priority",PRIORITIES],["clientName","Client name","text"],["value","Project value (₹)","number"],["startDate","Start date","date"],["deadline","Deadline","date"],["description","Description","textarea"],["estimatedHours","Estimated hours","number"],["actualHours","Actual hours","number"],["relatedSkills","Related skills","text"],["referenceLinks","Reference links (one per line)","textarea"],["deliverableLinks","Finished work links (one per line)","textarea"],["feedback","Feedback","textarea"]]],
@@ -3927,7 +3981,7 @@ function importAllJSON(e) {
 function exportCSV(which) {
   const rows = which === "tasks" ? state.tasks : state.incomes;
   if (!rows.length) return toast(`No ${which} to export.`);
-  const keys = Object.keys(rows[0]);
+  const keys = [...new Set(rows.flatMap(r => Object.keys(r)))];
   const csv = [keys.join(","), ...rows.map(r => keys.map(k => `"${String(r[k]??"").replace(/"/g,'""')}"`).join(","))].join("\n");
   downloadFile(`CareerOS-${which}-${todayISO()}.csv`, csv, "text/csv");
 }
@@ -4104,6 +4158,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 (async function init() {
+  claimTab();
   await loadState();
   applyTheme();
   if (navigator.storage && navigator.storage.persist) {
