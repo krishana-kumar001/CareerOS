@@ -49,3 +49,12 @@ Koi build nahi hai. `index.html` hi final file hai.
 6. Cloud reminders aur devices ke beech sync.
 
 Service-role key ya koi secret kabhi `index.html` me mat daalna.
+
+## Install on your phone
+
+The app needs to be opened from an `https://` link to be installable (for example, deploy this repo free on Vercel, no build settings needed).
+
+- **Android (Chrome):** open the link → ⋮ menu → Install app / Add to Home screen
+- **iPhone (Safari):** open the link → Share → Add to Home Screen
+
+Data is stored separately on each device. Use Settings → export / import a backup to move it.

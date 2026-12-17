@@ -442,6 +442,17 @@ svg.chart{display:block;width:100%;height:auto}
 .content-wrap .card-header{flex-wrap:wrap;gap:8px}
 @media(max-width:600px){.topbar .topbar-right{gap:6px}.topbar .topbar-left .text-xs{display:none}}
 </style>
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<meta name="theme-color" content="#0b0f19">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="CareerOS">
+<script>
+if (location.protocol.startsWith("http")) {
+  const l = document.createElement("link"); l.rel = "manifest"; l.href = "manifest.webmanifest"; document.head.appendChild(l);
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+</script>
 </head>
 <body>
 <div id="app" class="app-shell"></div>
