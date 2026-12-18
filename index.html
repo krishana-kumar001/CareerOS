@@ -469,7 +469,12 @@ svg.chart{display:block;width:100%;height:auto}
 }
 .mob-more{display:none}
 .nav-scrim{display:none}
+.mob-logo{display:none}
 @media(max-width:768px){
+  .topbar .mob-logo{display:flex;align-items:center;gap:9px;font-size:17px;min-width:0}
+  .topbar .mob-logo .logo-mark{width:40px;height:40px;font-size:18px;border-radius:10px}
+  .topbar .mob-logo strong{display:none}
+  .topbar-left .crumb{display:none}
   .topbar .mob-more{display:inline-flex}
   .nav-scrim{display:block;position:fixed;inset:0;z-index:39;background:rgba(0,0,0,.5)}
 }
@@ -4156,7 +4161,8 @@ function render() {
         <div class="topbar-left">
           <button class="btn btn-icon hide-mobile" onclick="ui.sidebarCollapsed=!ui.sidebarCollapsed;render()" title="Toggle Sidebar">☰</button>
           <button class="btn btn-icon" style="display:none" id="mob-menu-btn" onclick="ui.mobileNavOpen=!ui.mobileNavOpen;render()">☰</button>
-          <div>
+          <div class="mob-logo" aria-label="CareerOS"><span class="logo-mark">C</span><strong>CareerOS</strong></div>
+          <div class="crumb">
             <span class="text-xs text-muted">CareerOS / </span>
             <strong class="text-sm">${esc(currentNav.label)}</strong>
           </div>
@@ -4191,7 +4197,6 @@ function render() {
       <button class="${ui.route==='roadmap'?'active':''}" onclick="go('roadmap')"><span>◈</span>Roadmap</button>
       <button class="${ui.route==='planner'?'active':''}" onclick="go('planner')"><span>◫</span>Planner</button>
       <button class="${ui.route==='notes'?'active':''}" onclick="go('notes')"><span>✎</span>Notes</button>
-      <button onclick="ui.mobileNavOpen=!ui.mobileNavOpen;render()"><span>☰</span>More</button>
     </nav>
   `;
 }
