@@ -451,6 +451,14 @@ svg.chart{display:block;width:100%;height:auto}
   .nav-item{padding:13px 12px;font-size:15.5px}
   .nav-group-label{font-size:11.5px}
   .toast-container{bottom:calc(84px + env(safe-area-inset-bottom,0px));right:12px;left:12px}
+  .topbar{padding:0 12px;gap:8px}
+  .topbar-left{min-width:0;flex:1}
+  .topbar-left > div{min-width:0}
+  .topbar-left strong{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .topbar-right{flex:none;gap:6px}
+  .topbar .btn{white-space:nowrap}
+  .topbar .btn-sm{min-height:42px;padding:0 13px;font-size:15px}
+  .topbar .bell-count{top:-4px;right:-4px}
 }
 </style>
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -4141,13 +4149,13 @@ function render() {
         </div>
         <div class="topbar-right">
           <span class="local-pill hide-mobile"><span class="dot"></span>Local Mode — Saved in browser</span>
-          <button class="btn btn-sm" onclick="openGlobalSearch()">🔍 Search <span class="hide-mobile text-xs text-muted">(⌘K)</span></button>
+          <button class="btn btn-sm" aria-label="Search" onclick="openGlobalSearch()">🔍<span class="hide-mobile"> Search </span><span class="hide-mobile text-xs text-muted">(⌘K)</span></button>
           <button class="btn btn-sm btn-primary" onclick="openQuickMenu()">+ <span class="hide-mobile">Quick </span>Add</button>
           <button class="btn btn-icon bell" title="Notifications" aria-label="Notifications" onclick="openAlerts()">🔔${alertCount ? `<span class="bell-count">${alertCount > 9 ? "9+" : alertCount}</span>` : ""}</button>
           <button class="btn btn-icon" title="Switch Theme" onclick="state.settings.theme=state.settings.theme==='dark'?'light':'dark';applyTheme();persistState();render()">
             ${state.settings.theme === "dark" ? "☀" : "☾"}
           </button>
-          <button class="avatar-btn" title="Profile" aria-label="Profile menu" onclick="openProfileMenu()">${avatarHtml(32)}</button>
+          <button class="avatar-btn" title="Profile" aria-label="Profile menu" onclick="openProfileMenu()">${avatarHtml(36)}</button>
         </div>
       </header>
 
