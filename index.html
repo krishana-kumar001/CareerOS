@@ -489,6 +489,11 @@ svg.chart{display:block;width:100%;height:auto}
 .menu .chev,.menu-profile .chev,.menu-row .chev{margin-left:auto;color:var(--text-secondary);font-size:22px;line-height:1}
 .menu-row .badge + .chev{margin-left:8px}
 .topbar .mob-more.on{border-color:var(--accent-primary);color:var(--accent-primary);background:rgba(139,92,246,.16)}
+@media (hover:none) and (pointer:coarse){
+  html,body{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+  body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  input,textarea,select,[contenteditable],[contenteditable] *,.editor-surface,.editor-surface *,.eng-example,.selectable{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+}
 .mob-logo{display:none}
 @media(max-width:768px){
   .topbar .mob-logo{display:flex;align-items:center;gap:9px;font-size:17px;min-width:0}
