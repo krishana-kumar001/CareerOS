@@ -4168,6 +4168,151 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+
+// ============================================================
+// GITHUB SAVE: keeps a copy of your data in your own private repo.
+// The token stays in this browser only. It is never part of state or backups.
+// ============================================================
+const GH_KEY = "careeros_github_sync", GH_FILE = "careeros-data.json";
+let gh = null, ghTimer = null, ghBusy = false, ghStatus = "", ghConflict = false;
+try { gh = JSON.parse(localStorage.getItem(GH_KEY) || "null"); } catch (e) {}
+function ghStore() {
+  try { gh ? localStorage.setItem(GH_KEY, JSON.stringify(gh)) : localStorage.removeItem(GH_KEY); } catch (e) {}
+}
+function ghHash(obj) {
+  const t = JSON.stringify({ ...obj, savedAt: 0 });
+  let h = 5381;
+  for (let i = 0; i < t.length; i++) h = (h * 33 ^ t.charCodeAt(i)) >>> 0;
+  return t.length + ":" + h;
+}
+function ghSay(msg) {
+  ghStatus = msg;
+  const el = document.getElementById("gh-status");
+  if (el) el.textContent = msg;
+}
+async function ghApi(cfg, path, opts = {}) {
+  const r = await fetch("https://api.github.com/repos/" + cfg.repo + path, {
+    ...opts, cache: "no-store",
+    headers: { Authorization: "Bearer " + cfg.token, Accept: opts.raw ? "application/vnd.github.raw+json" : "application/vnd.github+json" }
+  });
+  if (r.status === 401) throw new Error("The token is wrong or has expired.");
+  if (r.status === 403) throw new Error("GitHub refused. Check that the token has Contents: Read and write.");
+  return r;
+}
+async function ghRemoteSha(cfg) {
+  const r = await ghApi(cfg, "/contents/");
+  if (r.status === 404) return null; // empty repo
+  if (!r.ok) throw new Error("GitHub error " + r.status);
+  const f = (await r.json()).find(x => x.name === GH_FILE);
+  return f ? f.sha : null;
+}
+function ghBase64(text) {
+  const b = new TextEncoder().encode(text);
+  let s = "";
+  for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode.apply(null, b.subarray(i, i + 32768));
+  return btoa(s);
+}
+async function ghUpload(force) {
+  const sha = await ghRemoteSha(gh);
+  if (!force && sha !== (gh.sha || null)) { ghConflict = true; render(); throw new Error("GitHub has newer data from another device. Choose which one to keep."); }
+  const copy = JSON.parse(JSON.stringify(state)), hash = ghHash(copy);
+  const r = await ghApi(gh, "/contents/" + GH_FILE, { method: "PUT", body: JSON.stringify({ message: "CareerOS data " + new Date().toISOString(), content: ghBase64(JSON.stringify(copy, null, 2)), ...(sha ? { sha } : {}) }) });
+  if (!r.ok) throw new Error(r.status === 404 ? "Cannot write to this repo. Check the token's repo and permission." : "GitHub error " + r.status);
+  if (!gh) return;
+  gh.sha = (await r.json()).content.sha; gh.hash = hash; ghStore();
+}
+async function ghDownload() {
+  const sha = await ghRemoteSha(gh);
+  if (!sha) throw new Error("There is no data on GitHub yet.");
+  const r = await ghApi(gh, "/git/blobs/" + sha, { raw: true });
+  if (!r.ok) throw new Error("GitHub error " + r.status);
+  state = validateBackup(JSON.parse(await r.text()));
+  ui.selectedNoteId = null;
+  gh.sha = sha; gh.hash = ghHash(state); ghStore();
+  await persistState(true); applyTheme(); render();
+}
+async function ghRun(fn, done) {
+  if (ghBusy) return;
+  ghBusy = true; ghSay("Working…");
+  try { await fn(); ghSay(done); }
+  catch (e) { ghSay(e instanceof TypeError ? "No internet. Will try again." : e.message); }
+  ghBusy = false;
+}
+function ghSchedule(ms = 15000) {
+  clearTimeout(ghTimer);
+  if (gh) ghTimer = setTimeout(ghAuto, ms);
+}
+function ghAuto() {
+  if (!gh || ghConflict || !ownsTab()) return;
+  if (ghBusy) return ghSchedule();
+  if (ghHash(state) === gh.hash) return;
+  ghRun(() => ghUpload(false), "Saved to GitHub.").then(() => { if (!ghConflict && ghHash(state) !== gh?.hash) ghSchedule(60000); });
+}
+async function ghCheck() {
+  if (!gh || ghBusy || !ownsTab()) return;
+  await ghRun(async () => {
+    const sha = await ghRemoteSha(gh);
+    if (sha === (gh.sha || null)) { ghConflict = false; if (ghHash(state) !== gh.hash) ghSchedule(1000); return; }
+    const typing = /INPUT|TEXTAREA/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable || document.querySelector("#modal-root *");
+    if (sha && ghHash(state) === gh.hash && !typing) return ghDownload();
+    ghConflict = true; render();
+    throw new Error("GitHub has newer data from another device. Choose which one to keep.");
+  }, "Up to date with GitHub.");
+}
+async function ghConnect() {
+  const repo = document.getElementById("gh-repo").value.trim().replace(/^https:\/\/github\.com\//i, "").replace(/\.git$|\/+$/g, "");
+  const token = document.getElementById("gh-token").value.trim();
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) return ghSay("Enter the repo as username/repo-name, and paste your token.");
+  await ghRun(async () => {
+    const r = await ghApi({ repo, token }, "");
+    if (!r.ok) throw new Error("Repo not found. Check the name, and that the token is allowed to use it.");
+    if (!(await r.json()).private) throw new Error("This repo is public, so anyone could read your notes and income. Make it private first.");
+    gh = { repo, token, sha: null, hash: null };
+    ghConflict = !!(await ghRemoteSha(gh));
+    if (!ghConflict) await ghUpload(false);
+    ghStore(); render();
+  }, "Connected.");
+  if (ghConflict) ghSay("This repo already has CareerOS data. Choose which one to keep.");
+}
+function ghKeepGitHub() {
+  if (!confirm("Load the data from GitHub?\n\nThe data on this device will be replaced. A backup of it will download first.")) return;
+  exportAllJSON("Before-GitHub-Load");
+  ghRun(async () => { await ghDownload(); ghConflict = false; render(); }, "Loaded from GitHub.");
+}
+function ghKeepDevice() {
+  if (!confirm("Save this device's data to GitHub?\n\nIt will replace the newer copy there.")) return;
+  ghRun(async () => { await ghUpload(true); ghConflict = false; render(); }, "Saved to GitHub.");
+}
+function ghDisconnect() {
+  if (!confirm("Stop saving to GitHub on this device? Your data stays here and on GitHub.")) return;
+  gh = null; ghConflict = false; ghStatus = ""; clearTimeout(ghTimer); ghStore(); render();
+}
+function ghCard() {
+  return `<div class="card mt-4" id="gh-card">
+    <div class="card-title mb-2">Save to GitHub</div>
+    ${gh ? `
+      <div class="text-sm text-muted mb-3">Connected to <strong>${esc(gh.repo)}</strong>. Changes are saved there automatically, about 15 seconds after you make them.</div>
+      <div class="flex gap-2 flex-wrap">
+        ${ghConflict ? `<button class="btn btn-primary" onclick="ghKeepGitHub()">Use GitHub's data</button><button class="btn" onclick="ghKeepDevice()">Use this device's data</button>`
+          : `<button class="btn btn-primary" onclick="ghRun(()=>ghUpload(false),'Saved to GitHub.')">Save now</button><button class="btn" onclick="ghCheck()">Check for new data</button>`}
+        <button class="btn" onclick="ghDisconnect()">Disconnect</button>
+      </div>` : `
+      <div class="text-sm text-muted mb-3">Keep a copy of your notes, tasks and income in your own <strong>private</strong> GitHub repo. The token is stored only in this browser.</div>
+      <div class="grid gap-2">
+        <label class="text-xs text-muted">Private repo<input id="gh-repo" placeholder="username/CareerOS-data" autocapitalize="off" /></label>
+        <label class="text-xs text-muted">GitHub token<input id="gh-token" type="password" placeholder="github_pat_..." autocomplete="off" /></label>
+        <div><button class="btn btn-primary" onclick="ghConnect()">Connect</button></div>
+      </div>`}
+    <div class="text-xs mt-3" id="gh-status" role="status">${esc(ghStatus)}</div>
+  </div>`;
+}
+const _renderSettings = renderSettings;
+renderSettings = function () { return _renderSettings() + ghCard(); };
+const _persistState = persistState;
+persistState = function (immediate) { const r = _persistState(immediate); ghSchedule(); return r; };
+document.addEventListener("visibilitychange", () => { if (!gh) return; if (document.hidden) ghAuto(); else ghCheck(); });
+window.addEventListener("online", () => ghCheck());
+
 (async function init() {
   claimTab();
   await loadState();
@@ -4178,6 +4323,7 @@ document.addEventListener("keydown", (e) => {
   render();
   checkReminders();
   setInterval(checkReminders, 15000);
+  ghCheck();
 })();
 </script>
 </body>
