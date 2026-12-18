@@ -469,6 +469,26 @@ svg.chart{display:block;width:100%;height:auto}
 }
 .mob-more{display:none}
 .nav-scrim{display:none}
+.menu-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:16px}
+.menu-head h1{font-size:30px;font-weight:800;letter-spacing:-.02em}
+.menu-round{width:44px;height:44px;border-radius:50%;background:var(--bg-elevated);border:1px solid var(--border);display:grid;place-items:center;font-size:19px;color:var(--text-primary)}
+.menu-profile{display:flex;align-items:center;gap:12px;width:100%;padding:14px;margin-bottom:22px;border:1px solid var(--border);border-radius:16px;background:var(--bg-card);text-align:left;color:inherit}
+.menu-profile-text{display:grid;gap:2px;min-width:0;flex:1}
+.menu-profile-text strong{font-size:16.5px}
+.menu-profile-text .text-sm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.menu-h2{font-size:19px;font-weight:700;margin:0 2px 12px}
+.menu-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.menu-tile{display:flex;flex-direction:column;align-items:flex-start;gap:14px;padding:14px;min-height:108px;border:1px solid var(--border);border-radius:16px;background:var(--bg-card);text-align:left;color:inherit;transition:border-color var(--transition)}
+.menu-tile:hover,.menu-row:hover,.menu-profile:hover{border-color:var(--accent-primary)}
+.menu-tile .t{font-weight:700;font-size:15.5px;line-height:1.25}
+.menu-ico{width:42px;height:42px;flex:none;border-radius:12px;display:grid;place-items:center;font-size:20px;font-weight:800;color:#fff;background:var(--c)}
+.menu-list{border:1px solid var(--border);border-radius:16px;background:var(--bg-card);overflow:hidden}
+.menu-row{display:flex;align-items:center;gap:14px;width:100%;padding:13px 16px;text-align:left;color:inherit;border-bottom:1px solid var(--border);font-size:15.5px;font-weight:600}
+.menu-row:last-child{border-bottom:0}
+.menu-row .menu-ico{width:34px;height:34px;font-size:16px;border-radius:10px}
+.menu .chev,.menu-profile .chev,.menu-row .chev{margin-left:auto;color:var(--text-secondary);font-size:22px;line-height:1}
+.menu-row .badge + .chev{margin-left:8px}
+.topbar .mob-more.on{border-color:var(--accent-primary);color:var(--accent-primary);background:rgba(139,92,246,.16)}
 .mob-logo{display:none}
 @media(max-width:768px){
   .topbar .mob-logo{display:flex;align-items:center;gap:9px;font-size:17px;min-width:0}
@@ -4082,8 +4102,46 @@ const NAV_GROUPS = [
   }
 ];
 
+// Phone "Menu" page: a full page of shortcuts, opened from the top-right button.
+const MENU_COLORS = ["#6366f1", "#a855f7", "#3b82f6", "#10b981", "#f59e0b", "#ec4899"];
+function toggleMenuPage() {
+  if (ui.route === "menu") go(ui.menuBack && ui.menuBack !== "menu" ? ui.menuBack : "dashboard");
+  else { ui.menuBack = ui.route; go("menu"); }
+}
+function renderMenuPage() {
+  const items = NAV_GROUPS.flatMap(g => g.items).filter(i => i.id !== "settings");
+  const alerts = getAlerts().length;
+  const dark = state.settings.theme === "dark";
+  const row = (color, icon, label, act, extra) => `<button class="menu-row" onclick="${act}"><span class="menu-ico" style="--c:${color}">${icon}</span><span>${label}</span>${extra || ""}<span class="chev">›</span></button>`;
+  return `
+    <div class="menu-head">
+      <h1>Menu</h1>
+      <div class="flex gap-2">
+        <button class="menu-round" aria-label="Search" onclick="openGlobalSearch()">🔍</button>
+        <button class="menu-round" aria-label="Settings" onclick="go('settings')">⚙</button>
+      </div>
+    </div>
+    <button class="menu-profile" onclick="go('settings')">
+      ${avatarHtml(48)}
+      <span class="menu-profile-text"><strong>${esc(state.profile.name)}</strong><span class="text-sm text-muted">${esc(state.profile.role)}</span></span>
+      <span class="chev">›</span>
+    </button>
+    <div class="menu-h2">All shortcuts</div>
+    <div class="menu-grid">
+      ${items.map((it, i) => `<button class="menu-tile" style="--c:${MENU_COLORS[i % MENU_COLORS.length]}" onclick="go('${it.id}')"><span class="menu-ico">${esc(it.icon)}</span><span class="t">${esc(it.label)}</span></button>`).join("")}
+    </div>
+    <div class="menu-h2" style="margin-top:22px">More</div>
+    <div class="menu-list">
+      ${row("#8b5cf6", "+", "Quick add", "openQuickMenu()")}
+      ${row("#ef4444", "🔔", "Notifications", "openAlerts()", alerts ? `<span class="badge badge-error" style="margin-left:auto">${alerts}</span>` : "")}
+      ${row("#64748b", dark ? "☀" : "☾", dark ? "Switch to light mode" : "Switch to dark mode", "state.settings.theme=state.settings.theme==='dark'?'light':'dark';applyTheme();persistState();render()")}
+      ${row("#10b981", "⬇", "Download backup", "exportAllJSON()")}
+    </div>`;
+}
+
 function renderPage() {
   switch (ui.route) {
+    case "menu": return renderMenuPage();
     case "dashboard": return renderDashboard();
     case "roadmap": return renderRoadmap();
     case "first30": return renderFirst30Days();
@@ -4121,7 +4179,7 @@ function render() {
   ensureRepeats();
   const prog = getOverallProgress();
   const alertCount = getAlerts().length;
-  const currentNav = NAV_GROUPS.flatMap(g => g.items).find(i => i.id === ui.route) || { label: "Dashboard" };
+  const currentNav = NAV_GROUPS.flatMap(g => g.items).find(i => i.id === ui.route) || { label: ui.route === "menu" ? "Menu" : "Dashboard" };
   document.getElementById("app").innerHTML = `
     ${ui.mobileNavOpen ? '<div class="nav-scrim" onclick="ui.mobileNavOpen=false;render()"></div>' : ''}
     <aside class="sidebar ${ui.sidebarCollapsed?'collapsed':''} ${ui.mobileNavOpen?'mobile-open':''}">
@@ -4176,7 +4234,7 @@ function render() {
             ${state.settings.theme === "dark" ? "☀" : "☾"}
           </button>
           <button class="avatar-btn" title="Profile" aria-label="Profile menu" onclick="openProfileMenu()">${avatarHtml(36)}</button>
-          <button class="btn btn-icon mob-more" aria-label="More menu" onclick="ui.mobileNavOpen=!ui.mobileNavOpen;render()">☰</button>
+          <button class="btn btn-icon mob-more ${ui.route==='menu'?'on':''}" aria-label="Menu" onclick="toggleMenuPage()">☰</button>
         </div>
       </header>
 
