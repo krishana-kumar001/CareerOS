@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>CareerOS — Learn. Build. Earn. Grow.</title>
   <style>
     :root {
@@ -441,6 +441,17 @@ svg.chart{display:block;width:100%;height:auto}
 .content-wrap .topic-row{flex-wrap:wrap;gap:6px}
 .content-wrap .card-header{flex-wrap:wrap;gap:8px}
 @media(max-width:600px){.topbar .topbar-right{gap:6px}.topbar .topbar-left .text-xs{display:none}}
+@media(max-width:768px){
+  .mobile-nav{height:calc(68px + env(safe-area-inset-bottom,0px));padding-bottom:env(safe-area-inset-bottom,0px)}
+  .mobile-nav button{flex:1;min-height:56px;font-size:12px;gap:3px;padding:6px 4px}
+  .mobile-nav button span{font-size:24px;line-height:1}
+  .main-area{padding-bottom:calc(86px + env(safe-area-inset-bottom,0px))!important}
+  .topbar{height:64px}
+  .btn-icon{width:42px;height:42px;font-size:16px}
+  .nav-item{padding:13px 12px;font-size:15.5px}
+  .nav-group-label{font-size:11.5px}
+  .toast-container{bottom:calc(84px + env(safe-area-inset-bottom,0px));right:12px;left:12px}
+}
 </style>
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icon-192.png">
