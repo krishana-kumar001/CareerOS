@@ -494,6 +494,7 @@ svg.chart{display:block;width:100%;height:auto}
   .topbar .mob-logo{display:flex;align-items:center;gap:9px;font-size:17px;min-width:0}
   .topbar .mob-logo .logo-mark{width:40px;height:40px;font-size:18px;border-radius:10px}
   .topbar .mob-logo strong{display:none}
+  .topbar .mob-logo-img{width:40px;height:40px;border-radius:10px;display:block;flex:none}
   .topbar .avatar-btn{display:none}
   .topbar .btn[title="Switch Theme"]{display:none}
   .topbar-left .crumb{display:none}
@@ -4221,7 +4222,7 @@ function render() {
         <div class="topbar-left">
           <button class="btn btn-icon hide-mobile" onclick="ui.sidebarCollapsed=!ui.sidebarCollapsed;render()" title="Toggle Sidebar">☰</button>
           <button class="btn btn-icon" style="display:none" id="mob-menu-btn" onclick="ui.mobileNavOpen=!ui.mobileNavOpen;render()">☰</button>
-          <div class="mob-logo" aria-label="CareerOS"><span class="logo-mark">C</span><strong>CareerOS</strong></div>
+          <div class="mob-logo" aria-label="CareerOS"><img class="mob-logo-img" src="icon-192.png" alt="CareerOS" width="40" height="40"></div>
           <div class="crumb">
             <span class="text-xs text-muted">CareerOS / </span>
             <strong class="text-sm">${esc(currentNav.label)}</strong>
