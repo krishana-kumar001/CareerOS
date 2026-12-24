@@ -492,6 +492,9 @@ svg.chart{display:block;width:100%;height:auto}
 @media (hover:none) and (pointer:coarse){
   html,body{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
   body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  html,body{overscroll-behavior-y:contain}
+  .topic-row{touch-action:pan-y}
+  .ptr{position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);left:50%;transform:translate(-50%,-60px);opacity:0;z-index:9990;background:var(--bg-elevated);border:1px solid var(--border);color:var(--text-primary);padding:8px 16px;border-radius:999px;font-size:13px;pointer-events:none;transition:opacity .15s}
   input,textarea,select,[contenteditable],[contenteditable] *,.editor-surface,.editor-surface *,.eng-example,.selectable{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 }
 .mob-logo{display:none}
@@ -4417,6 +4420,66 @@ const _persistState = persistState;
 persistState = function (immediate) { const r = _persistState(immediate); ghSchedule(); return r; };
 document.addEventListener("visibilitychange", () => { if (!gh) return; if (document.hidden) ghAuto(); else ghCheck(); });
 window.addEventListener("online", () => ghCheck());
+
+// ---- Touch gestures on phones: swipe a task right to finish it, left to delete it; pull down to refresh ----
+async function pullRefresh() {
+  try {
+    if (typeof refreshFromDb === "function") { await refreshFromDb(); toast("Refreshed."); return; }
+    if (typeof gh !== "undefined" && gh) await ghCheck();
+  } catch (e) {}
+  location.reload();
+}
+(function setupGestures() {
+  if (!matchMedia("(hover:none) and (pointer:coarse)").matches) return;
+  let g = null;
+  const pill = document.createElement("div");
+  pill.className = "ptr"; pill.textContent = "↻ Pull to refresh";
+  document.body.appendChild(pill);
+  const idFrom = (row, sel, re) => { const el = row.querySelector(sel); const m = el && re.exec(el.getAttribute(el.tagName === "INPUT" ? "onchange" : "onclick") || ""); return m ? m[1] : null; };
+  const reset = () => { pill.style.opacity = "0"; pill.style.transform = "translate(-50%,-60px)"; };
+  document.addEventListener("touchstart", e => {
+    g = null;
+    if (e.touches.length !== 1 || document.querySelector(".modal-backdrop")) return;
+    const t = e.touches[0], row = e.target.closest && e.target.closest(".topic-row");
+    if (row) {
+      const task = idFrom(row, 'input[onchange*="toggleTask"]', /toggleTask\('([^']+)'\)/);
+      const sched = task ? null : idFrom(row, 'button[onclick*="toggleScheduleDone"]', /toggleScheduleDone\('([^']+)'\)/);
+      if (task || sched) { g = { kind: "swipe", row, task, sched, x: t.clientX, y: t.clientY, dx: 0, lock: null }; return; }
+    }
+    if (window.scrollY <= 0 && !(e.target.closest && e.target.closest("input,textarea,select,[contenteditable],.kanban-grid,.dg-scroll,.cal-month,.cal-week,.editor-surface")))
+      g = { kind: "pull", x: t.clientX, y: t.clientY, dy: 0, lock: null };
+  }, { passive: true });
+  document.addEventListener("touchmove", e => {
+    if (!g) return;
+    const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+    if (g.lock === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) g.lock = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+    if (g.kind === "swipe" && g.lock === "x") {
+      g.dx = g.sched && dx < 0 ? 0 : dx;
+      g.row.style.transition = "none";
+      g.row.style.transform = "translateX(" + g.dx + "px)";
+      g.row.style.background = g.dx > 0 ? "rgba(34,197,94,.22)" : "rgba(239,68,68,.22)";
+    } else if (g.kind === "pull" && g.lock === "y" && dy > 0 && window.scrollY <= 0) {
+      g.dy = dy;
+      pill.style.opacity = String(Math.min(1, dy / 60));
+      pill.style.transform = "translate(-50%," + (Math.min(dy, 110) - 60) + "px)";
+      pill.textContent = dy > 90 ? "↻ Release to refresh" : "↻ Pull to refresh";
+    }
+  }, { passive: true });
+  const finish = commit => {
+    const x = g; g = null; reset();
+    if (!x) return;
+    if (x.kind === "swipe") {
+      x.row.style.transition = "transform .18s, background .18s";
+      x.row.style.transform = ""; x.row.style.background = "";
+      if (commit && x.lock === "x" && Math.abs(x.dx) > 90) {
+        if (x.dx > 0) { x.task ? toggleTask(x.task) : toggleScheduleDone(x.sched); }
+        else if (x.task) deleteTask(x.task);
+      }
+    } else if (commit && x.kind === "pull" && x.lock === "y" && x.dy > 90) pullRefresh();
+  };
+  document.addEventListener("touchend", () => finish(true), { passive: true });
+  document.addEventListener("touchcancel", () => finish(false), { passive: true });
+})();
 
 (async function init() {
   claimTab();
