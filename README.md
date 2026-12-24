@@ -62,3 +62,7 @@ Data is stored separately on each device. Use Settings → export / import a bac
 ## Claude version
 
 `claude/careeros-claude.html` is the version published as a private Claude Artifact. It saves data to your Claude account instead of the browser, so it only works when opened as an Artifact on claude.ai (capabilities: `db`, `user`, `downloads`). For normal use, a website or a phone install, use `index.html`.
+
+## Save to GitHub (optional)
+
+In Settings → **Save to GitHub**, connect a separate **private** repo (for example `CareerOS-data`) with a fine-grained token (only that repo, Contents: Read and write). Changes are copied there automatically and other devices can load them. The token stays in that browser only and is not part of backups.
