@@ -521,7 +521,7 @@ svg.chart{display:block;width:100%;height:auto}
   .topbar .mob-more{display:inline-flex}
   .nav-scrim{display:block;position:fixed;inset:0;z-index:39;background:rgba(0,0,0,.5)}
 }
-</style>
+#toast-root, #toast-root .toast {pointer-events:none} #toast-root button {pointer-events:auto}</style>
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icon-192.png">
 <meta name="theme-color" content="#0b0f19">
@@ -2472,11 +2472,124 @@ function saveEnglishTest(e) {
   state.englishTests[weekStart()] = rec;
   persistState(); render(); toast("Weekly test saved.");
 }
+function weeklyReview() {
+  const start = new Date();
+  start.setDate(start.getDate()-6);
+  const minutes = state.learningSessions.filter(x=>x.date>=localDate(start) && x.date<=todayISO())
+    .reduce((sum,x)=>sum+Number(x.durationMinutes),0);
+  const late = state.tasks.filter(t=>!t.completed && t.dueDate && t.dueDate<todayISO()).length;
+  const topic = currentPosition().topic?.title || "Portfolio review";
+  const next = late ? "Finish one overdue task before adding new work." :
+    minutes<60 ? "Spend 15 minutes studying "+topic+". Write down one question." :
+    "Make a short portfolio sample using "+topic+". Ask someone for one specific improvement.";
+  return {topic,minutes,late,next};
+}
+const drills = [
+  ["Client call","Can you deliver three reels by Friday?","I can deliver two by Friday and the third on Monday. Would that work for you?","Offer a deadline and ask for confirmation."],
+  ["Interview","Tell me about an edit you improved after feedback.","The intro felt slow, so I cut eight seconds and moved the strongest shot to the opening. The client approved the next cut.","Describe the problem, your action and the result."],
+  ["Negotiation","Could you include unlimited revisions for the same fee?","My quote includes two rounds. I can estimate additional rounds separately. What changes do you expect?","Set a boundary and offer an alternative."]
+];
+let drillIndex=0;
+function coachPanel(english=false) {
+  const w=weeklyReview(), d=drills[drillIndex];
+  return `<section class="card grid gap-3 mb-4" style="overflow-wrap:anywhere">
+    ${english ? `<select aria-label="Practice scenario" onchange="drillIndex=this.selectedIndex;render()">${drills.map(([name],i)=>`<option ${i===drillIndex?"selected":""}>${name}</option>`).join("")}</select>
+    <strong>${d[1]}</strong><div class="text-sm text-muted">${d[3]}</div>
+    <details><summary>Model answer</summary><p class="eng-example mb-2">${d[2]}</p><button class="btn" onclick="speakExample(this)">Listen</button></details>` :
+    `<div class="page-title">Career Mentor</div><div class="text-sm text-muted">Last 7 days · ${w.minutes} learning minutes · ${w.late} overdue tasks</div>
+    <strong>${esc(w.topic)}</strong><p>${esc(w.next)}</p>
+    <div><button class="btn" onclick="go('${w.late?'planner':'learning'}')">Open ${w.late?'planner':'learning'}</button></div>`}
+    <label for="coachInput">${english?"Your reply":"Ask about your next step"}</label>
+    <textarea id="coachInput" rows="4" maxlength="1500" placeholder="${english?'Write your response in English':'How can I turn this skill into paid work?'}"></textarea>
+    <div class="flex flex-wrap gap-2"><button class="btn btn-primary" onclick="askCoach(this,${english})">${english?"Review reply":"Ask mentor"}</button>
+    ${english?'<button class="btn" onclick="saveReply()">Save practice</button>':""}</div>
+    <small class="text-muted">Uses on-device AI when supported. Otherwise you get a guided checklist. A model download may be required.</small>
+    <div role="status" id="coachOutput" style="white-space:pre-wrap"></div>
+    ${english?(state.replies||[]).map((r,i)=>`<details><summary>${esc(r.date)} · ${esc(r.scenario)}</summary><p>${esc(r.answer)}</p><button class="btn" onclick="removeGrowth('replies',${i})">Delete</button></details>`).join(""):""}
+  </section>`;
+}
+function saveReply(){
+  const answer=document.getElementById("coachInput").value.trim();
+  if(!answer) return toast("Write a reply first.");
+  (state.replies??=[]).unshift({id:uid(),date:todayISO(),scenario:drills[drillIndex][0],answer});
+  persistState();render();toast("Practice saved.");
+}
+async function askCoach(btn,english){
+  const input=document.getElementById("coachInput").value.trim();
+  const out=document.getElementById("coachOutput");
+  if(english && !input) return toast("Write your answer first.");
+  const d=drills[drillIndex],w=weeklyReview();
+  const fallback=english ? input.split(/\s+/).length+" words. "+d[3]+" Compare your reply with the model answer, then say it aloud." :
+    w.next+"\nBuild a 20-second sample. Show a before-and-after version and send it to one potential client for feedback.";
+  let session;
+  btn.disabled=true;
+  out.textContent="Checking on-device AI…";
+  try{
+    const model=window.LanguageModel;
+    if(!model) throw Error();
+    const status=await Promise.race([model.availability(),new Promise(resolve=>setTimeout(()=>resolve("unavailable"),4000))]);
+    if(status==="unavailable") throw Error();
+    if(status==="downloadable" && !confirm("Download the browser AI model? This can use several GB of storage and data.")) throw Error();
+    if(!out.isConnected)return;
+    out.textContent="Starting on-device model…";
+    session=await model.create();
+    const prompt=english ? "Coach spoken English. Give one grammar correction if needed, a natural rewrite and one follow-up question. Scenario: "+d[1] :
+      "Act as a career mentor for a video editor. Give three practical steps in under 120 words. Weekly review: "+JSON.stringify(w);
+    out.textContent=await session.prompt(prompt+"\nLearner: "+(input||"Plan my next session."));
+  }catch{out.textContent="Guided checklist · AI unavailable\n"+fallback;}
+  finally{session?.destroy();btn.disabled=false;}
+}
+
+const stages=["Lead","Contacted","Proposal sent","Active","Invoiced","Paid","Lost"];
+function removeGrowth(key,i){
+  if(!confirm("Delete this entry?"))return;
+  state[key].splice(i,1);persistState();render();
+}
+function clientForm(i=-1){
+  const c=state.clients?.[i]||{};
+  openModal(i<0?"New client":"Edit client",`<form class="grid gap-3" onsubmit="saveClient(event,${i})">
+  ${[["client","Client","text"],["contact","Email or phone","text"],["project","Service or project","text"],["amount","Quote (₹)","number"],["follow","Next follow-up","date"]].map(([k,label,type])=>`<label>${label}<input type="${type}" name="${k}" value="${esc(c[k]??"")}" ${k==="client"||k==="project"?"required":""} ${k==="amount"?'min="0" step="0.01"':""}></label>`).join("")}
+  <label>Stage<select name="stage">${stages.map(x=>`<option ${x===c.stage?"selected":""}>${x}</option>`).join("")}</select></label>
+  <label>Proposal and terms<textarea name="terms">${esc(c.terms||"")}</textarea></label>
+  <button class="btn btn-primary">Save client</button></form>`);
+}
+function saveClient(e,i){
+  e.preventDefault();
+  const data=Object.fromEntries(new FormData(e.target));
+  if(!data.client.trim()||!data.project.trim())return toast("Enter a client and project.");
+  const rows=state.clients??=[];
+  if(i<0)rows.unshift({...data,id:uid(),date:todayISO()});
+  else Object.assign(rows[i],data);
+  persistState();closeModal();render();
+}
+function invoice(i){
+  const c=state.clients[i];
+  if(!(Number(c.amount)>0))return toast("Enter a quote first.");
+  downloadFile("Invoice-"+c.id+".txt",["INVOICE #"+c.id,todayISO(),"From "+state.profile.name,"Bill to "+c.client,c.contact,"",c.project,"Amount (INR) "+Number(c.amount).toFixed(2),"Status "+(c.stage==="Paid"?"Paid":"Unpaid"),c.terms].join("\n"),"text/plain");
+}
+function renderClients(){
+  const rows=state.clients||[];
+  const due=c=>c.follow && c.follow<=todayISO() && !["Paid","Lost"].includes(c.stage);
+  const unpaid=rows.filter(c=>c.stage==="Invoiced").reduce((n,c)=>n+Number(c.amount||0),0);
+  return `<div class="flex-between flex-wrap gap-2 mb-3"><h1 class="page-title">Clients</h1><button class="btn btn-primary" onclick="clientForm()">+ New client</button></div>
+  <div class="card mb-4">${rows.filter(due).length} follow-ups due · ₹${unpaid.toLocaleString("en-IN")} awaiting payment
+  <p class="text-sm text-muted">Record received payments separately in Income Tracker.</p></div>
+  <div class="grid grid-2 gap-3">${rows.map((c,i)=>({c,i})).sort((a,b)=>Number(!!due(b.c))-Number(!!due(a.c))).map(({c,i})=>`
+  <section class="card grid gap-2" style="overflow-wrap:anywhere;min-width:0">
+  <div><span class="badge badge-accent">${esc(c.stage)}</span> ${due(c)?"Follow up today":""}</div>
+  <strong>${esc(c.client)} · ₹${esc(c.amount||0)}</strong><p>${esc(c.project)}</p>
+  <div class="text-sm text-muted">${esc(c.contact)} ${c.follow?" · Follow-up "+esc(c.follow):""}</div>
+  <p style="white-space:pre-wrap">${esc(c.terms)}</p>
+  <div class="flex gap-2 flex-wrap"><button class="btn" onclick="clientForm(${i})">Edit</button>
+  <button class="btn" onclick="invoice(${i})">Invoice (.txt)</button>
+  <button class="btn" onclick="removeGrowth('clients',${i})">Delete</button></div></section>`).join("")||"Add your first lead to track proposals, follow-ups and payments."}</div>`;
+}
+
 function renderEnglish() {
   const today = todayISO();
   const log = state.englishLogs[today] || {};
   const tab = ui.engTab;
-  const tabs = [["today","Today"],["client","Client talk"],["interview","Interview"],["email","Email"],["words","Words"],["mistakes","Mistakes"],["test","Weekly test"],["history","History"]];
+  const tabs = [["today","Today"],["coach","Speaking coach"],["client","Client talk"],["interview","Interview"],["email","Email"],["words","Words"],["mistakes","Mistakes"],["test","Weekly test"],["history","History"]];
   let body = "";
 
   if (tab === "today") {
@@ -2567,6 +2680,7 @@ function renderEnglish() {
             <div class="flex gap-2"><button class="btn btn-sm" onclick="openEdit('englishMistakes','${m.id}')">Edit</button><button class="btn btn-sm btn-danger" onclick="deleteMistake('${m.id}')">Del</button></div>
           </div>`).join("")}
     </div>`;
+  } else if (tab === "coach") { body=coachPanel(true);
   } else if (tab === "test") {
     const wk = weekStart(), cur = state.englishTests[wk] || {};
     const weeks = Object.keys(state.englishTests).sort().reverse();
@@ -3190,6 +3304,8 @@ const DATA_GROUPS = {
   skills: ["Skill ratings and skill notes", ["skills"]],
   projects: ["Projects", ["projects"]],
   portfolio: ["Portfolio", ["portfolio"]],
+  clients: ["Clients", ["clients"]],
+  replies: ["Practice replies", ["replies"]],
   money: ["Income and expenses", ["incomes", "expenses"]],
   resources: ["Resource Library changes", ["resources"]]
 };
@@ -4185,7 +4301,7 @@ function exportAllJSON(tag) {
 function validateBackup(parsed) {
   if (!parsed || typeof parsed !== "object" || parsed.app !== "CareerOS" || !parsed.profile || typeof parsed.profile !== "object") throw new Error("This is not a CareerOS backup file.");
   const fresh = defaultState();
-  for (const [k, v] of Object.entries(fresh)) {
+  for (const [k, v] of Object.entries({...fresh,clients:[],replies:[]})) {
     if (!(k in parsed)) continue;
     if (Array.isArray(v)) {
       if (!Array.isArray(parsed[k])) throw new Error(`"${k}" is damaged.`);
@@ -4256,6 +4372,8 @@ const NAV_GROUPS = [
   {
     label: "Growth",
     items: [
+      { id: "mentor", label: "Career Mentor", icon: "✦" },
+      { id: "clients", label: "Clients", icon: "◎" },
       { id: "income", label: "Income Tracker", icon: "₹" },
       { id: "analytics", label: "Analytics", icon: "▥" }
     ]
@@ -4318,6 +4436,8 @@ function renderPage() {
     case "english": return renderEnglish();
     case "projects": return renderProjects();
     case "portfolio": return renderPortfolio();
+    case "mentor": return coachPanel();
+    case "clients": return renderClients();
     case "income": return renderIncome();
     case "resources": return renderResources();
     case "analytics": return renderAnalytics();
