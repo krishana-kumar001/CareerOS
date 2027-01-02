@@ -521,7 +521,7 @@ svg.chart{display:block;width:100%;height:auto}
   .topbar .mob-more{display:inline-flex}
   .nav-scrim{display:block;position:fixed;inset:0;z-index:39;background:rgba(0,0,0,.5)}
 }
-</style>
+#toast-root, #toast-root .toast {pointer-events:none} #toast-root button {pointer-events:auto}</style>
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icon-192.png">
 <meta name="theme-color" content="#0b0f19">
@@ -1148,6 +1148,7 @@ function persistState(immediate = false) {
       ok = true;
     } catch (e) {}
     showSaveResult(ok);
+    return ok;
   };
   clearTimeout(saveTimer);
   if (immediate) return run();
@@ -1457,13 +1458,92 @@ function svgWorkflowDiagrams() {
 // 5. PAGE RENDERERS (ALL 14 WORKSPACES)
 // ============================================================
 // "Aaj ka plan": today's planner blocks, tasks, 30-day lesson and English steps in one card.
+function planSuggestions() {
+  const topic = currentPosition().topic?.title;
+  const today = todayISO();
+  const ideas = [
+    ["Learning", topic ? "Study " + topic : "Review this month's learning notes"],
+    ["Projects", topic ? "Build a small example of " + topic : "Publish a portfolio example"],
+    ["English", "Explain today's work aloud for five minutes"],
+    ["Freelance work", "Draft a client pitch with one portfolio link"]
+  ];
+  const due = state.tasks.filter(t => !t.completed && (!t.dueDate || t.dueDate <= today));
+  return ideas.filter(([category,title]) => !due.some(t => t.category === category) &&
+    !state.tasks.some(t => t.dueDate === today && (t.title === title || t.category === category)))
+    .slice(0, Math.max(0, 4 - due.length));
+}
+function addDailyPlan() {
+  for (const [category,title] of planSuggestions()) {
+    state.tasks.push({id:uid(), category,title,priority:"medium",dueDate:todayISO(),completed:false});
+  }
+  persistState(); render();
+}
+function moveOverdue() {
+  const today = todayISO();
+  const late = state.tasks.filter(t => !t.completed && t.dueDate && t.dueDate < today);
+  if (!late.length || !confirm("Move " + late.length + " overdue tasks to today? This changes their due dates.")) return;
+  late.forEach(t => t.dueDate = today);
+  persistState(); render();
+}
+function focusCard() {
+  const ideas = planSuggestions();
+  const late = state.tasks.filter(t => !t.completed && t.dueDate && t.dueDate < todayISO()).length;
+  const progress = getOverallProgress();
+  const xp = progress.done * 25 + state.tasks.filter(t => t.completed).length * 10;
+  const seconds = Math.max(0,ui.timerSeconds);
+  const days = Array.from({length:7}, (_,i) => {
+    const d = new Date(); d.setDate(d.getDate()+i-6);
+    const date = localDate(d);
+    const minutes = state.learningSessions.filter(s => s.date === date).reduce((n,s)=>n+Number(s.durationMinutes),0);
+    return `<div style="text-align:center;min-width:0"><div style="border-radius:6px;padding:6px 0;background:rgba(139,92,246,${Math.min(.6,.06+minutes/150)})">${minutes}</div>${d.toLocaleDateString("en",{weekday:"short"})}</div>`;
+  });
+  return `<section class="card mb-4" style="overflow-wrap:anywhere">
+    <div class="flex-between flex-wrap gap-2"><h2 class="card-title">Daily focus</h2>
+    <span class="badge badge-accent" title="25 XP per completed topic, 10 per completed task">Level ${1+Math.floor(xp/100)} · ${xp} XP</span></div>
+    <div class="text-sm text-muted mb-3">${progress.done} of ${progress.total} topics complete · ${progress.pct}%</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:20px">
+    <div>${ideas.length ? `<strong>Suggested for today</strong><ul class="text-sm" style="padding:10px 18px;line-height:1.7">${ideas.map(([,title])=>"<li>"+esc(title)+"</li>").join("")}</ul>` : "Your plan is ready. Review today's tasks below."}
+    <div class="flex flex-wrap gap-2">${ideas.length ? '<button class="btn btn-primary" onclick="addDailyPlan()">Add suggestions</button>' : ""}
+    ${late ? `<button class="btn" onclick="moveOverdue()">Move ${late} overdue to today</button>` : ""}</div></div>
+    <div><div class="flex flex-wrap gap-2" style="align-items:center">
+    <strong>${ui.timerMode === "work" ? "Focus" : "Break"}</strong>
+    <span class="mono" style="font-size:22px" id="timer-display">${[Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,"0")).join(":")}</span>
+    <button class="btn" id="timer-btn" onclick="toggleTimer()">${ui.timerRunning?"Pause":"Start Timer"}</button>
+    <button class="btn" onclick="go('learning')">Log time</button></div>
+    <p class="text-sm text-muted" style="margin:16px 0 6px">Learning minutes · Last 7 days</p>
+    <div class="text-xs" style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px">${days.join("")}</div></div></div></section>`;
+}
+
+// Keep the previous local state separately from the synced root.
+async function recoveryCopy(action, data) {
+  const db = await openIDB();
+  try {
+    return await new Promise((resolve,reject)=>{
+      const tx = db.transaction(STORE_NAME, action === "read" ? "readonly" : "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      const req = action === "read" ? store.get("recovery") : action === "clear" ? store.delete("recovery") : store.put(data,"recovery");
+      tx.oncomplete = () => resolve(req.result);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally { db.close(); }
+}
+async function manageRecovery(clear) {
+  try {
+    if (clear && !confirm("Delete the local recovery copy?")) return;
+    const copy = await recoveryCopy(clear ? "clear" : "read");
+    if (clear) return toast("Recovery copy deleted.");
+    if (!copy) return toast("No recovery copy yet.");
+    downloadFile("CareerOS-before-sync.json",JSON.stringify(copy),"application/json");
+  } catch { toast("Recovery storage unavailable."); }
+}
+
 function renderTodayPlan() {
   const today = todayISO();
   const scheds = state.schedules.filter(s => s.date === today).sort((a, b) => String(a.startTime).localeCompare(String(b.startTime)));
   const rank = { urgent: 0, high: 1, medium: 2, low: 3 };
   const isDue = t => t.dueDate && t.dueDate <= today;
   const pending = state.tasks.filter(t => !t.completed).sort((a, b) => (isDue(b) ? 1 : 0) - (isDue(a) ? 1 : 0) || (rank[a.priority] ?? 9) - (rank[b.priority] ?? 9));
-  const shown = pending.slice(0, 5);
+  const shown = pending.filter(t => !t.dueDate || isDue(t)).slice(0, 5);
   const doneTasksToday = state.tasks.filter(t => t.completed && t.completedAt && localDate(t.completedAt) === today).length;
   const plan30 = Object.entries(state.dayPlan).filter(([n, p]) => p.scheduledDate === today).map(([n, p]) => ({ n: Number(n), p }));
   const missed = Object.values(state.dayPlan).filter(d => !d.completed && d.scheduledDate < today).length;
@@ -1536,6 +1616,7 @@ function renderDashboard() {
       </div>
     </div>
 
+    ${focusCard()}
     ${renderTodayPlan()}
 
     <div class="card mb-4" style="border-left:4px solid var(--accent-primary)">
@@ -2391,11 +2472,124 @@ function saveEnglishTest(e) {
   state.englishTests[weekStart()] = rec;
   persistState(); render(); toast("Weekly test saved.");
 }
+function weeklyReview() {
+  const start = new Date();
+  start.setDate(start.getDate()-6);
+  const minutes = state.learningSessions.filter(x=>x.date>=localDate(start) && x.date<=todayISO())
+    .reduce((sum,x)=>sum+Number(x.durationMinutes),0);
+  const late = state.tasks.filter(t=>!t.completed && t.dueDate && t.dueDate<todayISO()).length;
+  const topic = currentPosition().topic?.title || "Portfolio review";
+  const next = late ? "Finish one overdue task before adding new work." :
+    minutes<60 ? "Spend 15 minutes studying "+topic+". Write down one question." :
+    "Make a short portfolio sample using "+topic+". Ask someone for one specific improvement.";
+  return {topic,minutes,late,next};
+}
+const drills = [
+  ["Client call","Can you deliver three reels by Friday?","I can deliver two by Friday and the third on Monday. Would that work for you?","Offer a deadline and ask for confirmation."],
+  ["Interview","Tell me about an edit you improved after feedback.","The intro felt slow, so I cut eight seconds and moved the strongest shot to the opening. The client approved the next cut.","Describe the problem, your action and the result."],
+  ["Negotiation","Could you include unlimited revisions for the same fee?","My quote includes two rounds. I can estimate additional rounds separately. What changes do you expect?","Set a boundary and offer an alternative."]
+];
+let drillIndex=0;
+function coachPanel(english=false) {
+  const w=weeklyReview(), d=drills[drillIndex];
+  return `<section class="card grid gap-3 mb-4" style="overflow-wrap:anywhere">
+    ${english ? `<select aria-label="Practice scenario" onchange="drillIndex=this.selectedIndex;render()">${drills.map(([name],i)=>`<option ${i===drillIndex?"selected":""}>${name}</option>`).join("")}</select>
+    <strong>${d[1]}</strong><div class="text-sm text-muted">${d[3]}</div>
+    <details><summary>Model answer</summary><p class="eng-example mb-2">${d[2]}</p><button class="btn" onclick="speakExample(this)">Listen</button></details>` :
+    `<div class="page-title">Career Mentor</div><div class="text-sm text-muted">Last 7 days · ${w.minutes} learning minutes · ${w.late} overdue tasks</div>
+    <strong>${esc(w.topic)}</strong><p>${esc(w.next)}</p>
+    <div><button class="btn" onclick="go('${w.late?'planner':'learning'}')">Open ${w.late?'planner':'learning'}</button></div>`}
+    <label for="coachInput">${english?"Your reply":"Ask about your next step"}</label>
+    <textarea id="coachInput" rows="4" maxlength="1500" placeholder="${english?'Write your response in English':'How can I turn this skill into paid work?'}"></textarea>
+    <div class="flex flex-wrap gap-2"><button class="btn btn-primary" onclick="askCoach(this,${english})">${english?"Review reply":"Ask mentor"}</button>
+    ${english?'<button class="btn" onclick="saveReply()">Save practice</button>':""}</div>
+    <small class="text-muted">Uses on-device AI when supported. Otherwise you get a guided checklist. A model download may be required.</small>
+    <div role="status" id="coachOutput" style="white-space:pre-wrap"></div>
+    ${english?(state.replies||[]).map((r,i)=>`<details><summary>${esc(r.date)} · ${esc(r.scenario)}</summary><p>${esc(r.answer)}</p><button class="btn" onclick="removeGrowth('replies',${i})">Delete</button></details>`).join(""):""}
+  </section>`;
+}
+function saveReply(){
+  const answer=document.getElementById("coachInput").value.trim();
+  if(!answer) return toast("Write a reply first.");
+  (state.replies??=[]).unshift({id:uid(),date:todayISO(),scenario:drills[drillIndex][0],answer});
+  persistState();render();toast("Practice saved.");
+}
+async function askCoach(btn,english){
+  const input=document.getElementById("coachInput").value.trim();
+  const out=document.getElementById("coachOutput");
+  if(english && !input) return toast("Write your answer first.");
+  const d=drills[drillIndex],w=weeklyReview();
+  const fallback=english ? input.split(/\s+/).length+" words. "+d[3]+" Compare your reply with the model answer, then say it aloud." :
+    w.next+"\nBuild a 20-second sample. Show a before-and-after version and send it to one potential client for feedback.";
+  let session;
+  btn.disabled=true;
+  out.textContent="Checking on-device AI…";
+  try{
+    const model=window.LanguageModel;
+    if(!model) throw Error();
+    const status=await Promise.race([model.availability(),new Promise(resolve=>setTimeout(()=>resolve("unavailable"),4000))]);
+    if(status==="unavailable") throw Error();
+    if(status==="downloadable" && !confirm("Download the browser AI model? This can use several GB of storage and data.")) throw Error();
+    if(!out.isConnected)return;
+    out.textContent="Starting on-device model…";
+    session=await model.create();
+    const prompt=english ? "Coach spoken English. Give one grammar correction if needed, a natural rewrite and one follow-up question. Scenario: "+d[1] :
+      "Act as a career mentor for a video editor. Give three practical steps in under 120 words. Weekly review: "+JSON.stringify(w);
+    out.textContent=await session.prompt(prompt+"\nLearner: "+(input||"Plan my next session."));
+  }catch{out.textContent="Guided checklist · AI unavailable\n"+fallback;}
+  finally{session?.destroy();btn.disabled=false;}
+}
+
+const stages=["Lead","Contacted","Proposal sent","Active","Invoiced","Paid","Lost"];
+function removeGrowth(key,i){
+  if(!confirm("Delete this entry?"))return;
+  state[key].splice(i,1);persistState();render();
+}
+function clientForm(i=-1){
+  const c=state.clients?.[i]||{};
+  openModal(i<0?"New client":"Edit client",`<form class="grid gap-3" onsubmit="saveClient(event,${i})">
+  ${[["client","Client","text"],["contact","Email or phone","text"],["project","Service or project","text"],["amount","Quote (₹)","number"],["follow","Next follow-up","date"]].map(([k,label,type])=>`<label>${label}<input type="${type}" name="${k}" value="${esc(c[k]??"")}" ${k==="client"||k==="project"?"required":""} ${k==="amount"?'min="0" step="0.01"':""}></label>`).join("")}
+  <label>Stage<select name="stage">${stages.map(x=>`<option ${x===c.stage?"selected":""}>${x}</option>`).join("")}</select></label>
+  <label>Proposal and terms<textarea name="terms">${esc(c.terms||"")}</textarea></label>
+  <button class="btn btn-primary">Save client</button></form>`);
+}
+function saveClient(e,i){
+  e.preventDefault();
+  const data=Object.fromEntries(new FormData(e.target));
+  if(!data.client.trim()||!data.project.trim())return toast("Enter a client and project.");
+  const rows=state.clients??=[];
+  if(i<0)rows.unshift({...data,id:uid(),date:todayISO()});
+  else Object.assign(rows[i],data);
+  persistState();closeModal();render();
+}
+function invoice(i){
+  const c=state.clients[i];
+  if(!(Number(c.amount)>0))return toast("Enter a quote first.");
+  downloadFile("Invoice-"+c.id+".txt",["INVOICE #"+c.id,todayISO(),"From "+state.profile.name,"Bill to "+c.client,c.contact,"",c.project,"Amount (INR) "+Number(c.amount).toFixed(2),"Status "+(c.stage==="Paid"?"Paid":"Unpaid"),c.terms].join("\n"),"text/plain");
+}
+function renderClients(){
+  const rows=state.clients||[];
+  const due=c=>c.follow && c.follow<=todayISO() && !["Paid","Lost"].includes(c.stage);
+  const unpaid=rows.filter(c=>c.stage==="Invoiced").reduce((n,c)=>n+Number(c.amount||0),0);
+  return `<div class="flex-between flex-wrap gap-2 mb-3"><h1 class="page-title">Clients</h1><button class="btn btn-primary" onclick="clientForm()">+ New client</button></div>
+  <div class="card mb-4">${rows.filter(due).length} follow-ups due · ₹${unpaid.toLocaleString("en-IN")} awaiting payment
+  <p class="text-sm text-muted">Record received payments separately in Income Tracker.</p></div>
+  <div class="grid grid-2 gap-3">${rows.map((c,i)=>({c,i})).sort((a,b)=>Number(!!due(b.c))-Number(!!due(a.c))).map(({c,i})=>`
+  <section class="card grid gap-2" style="overflow-wrap:anywhere;min-width:0">
+  <div><span class="badge badge-accent">${esc(c.stage)}</span> ${due(c)?"Follow up today":""}</div>
+  <strong>${esc(c.client)} · ₹${esc(c.amount||0)}</strong><p>${esc(c.project)}</p>
+  <div class="text-sm text-muted">${esc(c.contact)} ${c.follow?" · Follow-up "+esc(c.follow):""}</div>
+  <p style="white-space:pre-wrap">${esc(c.terms)}</p>
+  <div class="flex gap-2 flex-wrap"><button class="btn" onclick="clientForm(${i})">Edit</button>
+  <button class="btn" onclick="invoice(${i})">Invoice (.txt)</button>
+  <button class="btn" onclick="removeGrowth('clients',${i})">Delete</button></div></section>`).join("")||"Add your first lead to track proposals, follow-ups and payments."}</div>`;
+}
+
 function renderEnglish() {
   const today = todayISO();
   const log = state.englishLogs[today] || {};
   const tab = ui.engTab;
-  const tabs = [["today","Today"],["client","Client talk"],["interview","Interview"],["email","Email"],["words","Words"],["mistakes","Mistakes"],["test","Weekly test"],["history","History"]];
+  const tabs = [["today","Today"],["coach","Speaking coach"],["client","Client talk"],["interview","Interview"],["email","Email"],["words","Words"],["mistakes","Mistakes"],["test","Weekly test"],["history","History"]];
   let body = "";
 
   if (tab === "today") {
@@ -2486,6 +2680,7 @@ function renderEnglish() {
             <div class="flex gap-2"><button class="btn btn-sm" onclick="openEdit('englishMistakes','${m.id}')">Edit</button><button class="btn btn-sm btn-danger" onclick="deleteMistake('${m.id}')">Del</button></div>
           </div>`).join("")}
     </div>`;
+  } else if (tab === "coach") { body=coachPanel(true);
   } else if (tab === "test") {
     const wk = weekStart(), cur = state.englishTests[wk] || {};
     const weeks = Object.keys(state.englishTests).sort().reverse();
@@ -3109,6 +3304,8 @@ const DATA_GROUPS = {
   skills: ["Skill ratings and skill notes", ["skills"]],
   projects: ["Projects", ["projects"]],
   portfolio: ["Portfolio", ["portfolio"]],
+  clients: ["Clients", ["clients"]],
+  replies: ["Practice replies", ["replies"]],
   money: ["Income and expenses", ["incomes", "expenses"]],
   resources: ["Resource Library changes", ["resources"]]
 };
@@ -3187,6 +3384,9 @@ function renderSettings() {
         <p class="text-xs text-muted mb-3">If you clear browser data or lose this device, your data is gone. Download a backup every week.</p>
         <div class="grid gap-2">
           <button class="btn btn-primary" onclick="exportAllJSON()">⬇ Export All Data (JSON Backup)</button>
+          <p class="text-xs text-muted">Before a GitHub download, one local recovery copy is saved on this device. It may include deleted items until replaced or removed. Restore it using Import JSON Backup.</p>
+          <button class="btn" onclick="manageRecovery(false)">Download pre-sync copy</button>
+          <button class="btn" onclick="manageRecovery(true)">Delete pre-sync copy</button>
           <label class="btn" style="cursor:pointer">⬆ Import JSON Backup
             <input type="file" id="import-input" accept=".json" style="display:none" onchange="importAllJSON(event)" />
           </label>
@@ -4101,7 +4301,7 @@ function exportAllJSON(tag) {
 function validateBackup(parsed) {
   if (!parsed || typeof parsed !== "object" || parsed.app !== "CareerOS" || !parsed.profile || typeof parsed.profile !== "object") throw new Error("This is not a CareerOS backup file.");
   const fresh = defaultState();
-  for (const [k, v] of Object.entries(fresh)) {
+  for (const [k, v] of Object.entries({...fresh,clients:[],replies:[]})) {
     if (!(k in parsed)) continue;
     if (Array.isArray(v)) {
       if (!Array.isArray(parsed[k])) throw new Error(`"${k}" is damaged.`);
@@ -4172,6 +4372,8 @@ const NAV_GROUPS = [
   {
     label: "Growth",
     items: [
+      { id: "mentor", label: "Career Mentor", icon: "✦" },
+      { id: "clients", label: "Clients", icon: "◎" },
       { id: "income", label: "Income Tracker", icon: "₹" },
       { id: "analytics", label: "Analytics", icon: "▥" }
     ]
@@ -4234,6 +4436,8 @@ function renderPage() {
     case "english": return renderEnglish();
     case "projects": return renderProjects();
     case "portfolio": return renderPortfolio();
+    case "mentor": return coachPanel();
+    case "clients": return renderClients();
     case "income": return renderIncome();
     case "resources": return renderResources();
     case "analytics": return renderAnalytics();
@@ -4392,23 +4596,45 @@ function ghBase64(text) {
   return btoa(s);
 }
 async function ghUpload(force) {
+  const cfg = gh;
+  const repo = await ghApi(cfg, "");
+  if (!repo.ok || !(await repo.json()).private) throw new Error("Upload stopped. Verify that the repository is private and accessible.");
+  if (cfg !== gh || !ownsTab()) throw new Error("Sync cancelled.");
   const sha = await ghRemoteSha(gh);
+  if (cfg !== gh || !ownsTab()) throw new Error("Sync cancelled.");
   if (!force && sha !== (gh.sha || null)) { ghConflict = true; render(); throw new Error("GitHub has newer data from another device. Choose which one to keep."); }
   const copy = JSON.parse(JSON.stringify(state)), hash = ghHash(copy);
   const r = await ghApi(gh, "/contents/" + GH_FILE, { method: "PUT", body: JSON.stringify({ message: "CareerOS data " + new Date().toISOString(), content: ghBase64(JSON.stringify(copy, null, 2)), ...(sha ? { sha } : {}) }) });
   if (!r.ok) throw new Error(r.status === 404 ? "Cannot write to this repo. Check the token's repo and permission." : "GitHub error " + r.status);
-  if (!gh) return;
-  gh.sha = (await r.json()).content.sha; gh.hash = hash; ghStore();
+  const uploaded = await r.json();
+  if (cfg !== gh) return;
+  gh.sha = uploaded.content.sha; gh.hash = hash; ghStore();
 }
 async function ghDownload() {
+  const cfg = gh, before = ghHash(state);
+  const guard = () => {
+    if (cfg !== gh || !ownsTab() || before !== ghHash(state) ||
+        /INPUT|TEXTAREA/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable || document.querySelector("#modal-root *")) {
+      throw new Error("Download paused to protect local edits. Finish editing and retry.");
+    }
+  };
   const sha = await ghRemoteSha(gh);
   if (!sha) throw new Error("There is no data on GitHub yet.");
-  const r = await ghApi(gh, "/git/blobs/" + sha, { raw: true });
+  guard();
+  const r = await ghApi(cfg, "/git/blobs/" + sha, { raw: true });
   if (!r.ok) throw new Error("GitHub error " + r.status);
-  state = validateBackup(JSON.parse(await r.text()));
+  const incoming = validateBackup(JSON.parse(await r.text()));
+  guard();
+  try { await recoveryCopy("write",state); }
+  catch { throw new Error("Download stopped. Could not save a local recovery copy."); }
+  guard();
+  state = incoming;
   ui.selectedNoteId = null;
-  gh.sha = sha; gh.hash = ghHash(state); ghStore();
-  await persistState(true); applyTheme(); render();
+  const syncedHash = ghHash(state);
+  const saved = persistState(true);
+  applyTheme(); render();
+  if (!await saved || cfg !== gh) throw new Error("Sync incomplete. Export a backup before closing.");
+  gh.sha = sha; gh.hash = syncedHash; ghStore();
 }
 async function ghRun(fn, done) {
   if (ghBusy) return;
